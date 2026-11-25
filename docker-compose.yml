@@ -3,6 +3,7 @@ version: '3'
 services:
   neo4j:
     image: neo4j:3.5
+    platform: linux/amd64
     env_file: .env
     expose:
       - 7474

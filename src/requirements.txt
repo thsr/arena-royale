@@ -1,8 +1,10 @@
-Flask==1.0.3
+Flask>=2.0.0
+Werkzeug==2.3.7
+Jinja2==3.0.3
 Flask-RESTful==0.3.7
 Flask-BasicAuth
 google-cloud-storage==1.16.1
-py2neo==4.3.0
+py2neo
 requests==2.22.0
 youtube-dl
 opencv-python
