@@ -3,7 +3,7 @@ Werkzeug==2.3.7
 Jinja2==3.0.3
 Flask-RESTful==0.3.7
 Flask-BasicAuth
-google-cloud-storage==1.16.1
+boto3
 py2neo
 requests==2.22.0
 youtube-dl

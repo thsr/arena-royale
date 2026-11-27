@@ -6,7 +6,7 @@ import const
 from utils import flatten, logging
 from db import g
 from models import Backup, User, Channel, Block
-from gc_stuff import gc_stuff
+from r2_stuff import r2_stuff
 
 
 app = Flask(__name__)
@@ -48,7 +48,7 @@ def jsonblock(block_id):
     if (len(res) == 0):
         return jsonify('nope')
     else:
-        return jsonify(res[0]['data'])
+        return jsonify(r2_stuff.download_props(dict(res[0]['data'])))
 
 @app.route('/blocks')
 @app.route('/blocks/<int:page>')
@@ -101,6 +101,9 @@ def route_all(page=1):
         ).data()
 
         this_channel = None
+
+    for block in blocks:
+        block['data'] = r2_stuff.download_props(dict(block['data']))
 
     channels = g.run("""MATCH (c:Channel)
         RETURN c.id as id, c.title as title, c.status as status

@@ -1,7 +1,7 @@
 Are.na Royale
 =============
 
-*️⃣ A tool to periodically back up the full contents of Are.na blocks and channels in Google Cloud Storage.
+*️⃣ A tool to periodically back up the full contents of Are.na blocks and channels in Cloudflare R2.
 
 Settings
 --------
@@ -16,10 +16,11 @@ NEO4J_AUTH=neo4j/pass
 NEO4J_USER=neo4j
 NEO4J_PASSWORD=pass
 
-GCS_PROJECT=project
-GCS_BUCKET=bucket
-GCS_ARCHIVE_FOLDER=archivefolder
-GCS_CRED_FILE=./gcskey.json
+R2_S3_API=https://account-id.eu.r2.cloudflarestorage.com
+R2_KEY_ID=access-key-id
+R2_SECRET=secret-access-key
+R2_ARCHIVE_BUCKET=bucket
+R2_ARCHIVE_OBJECT=archivefolder
 
 CRON_ENABLED=TRUE
 
@@ -36,7 +37,7 @@ BASIC_AUTH_PASSWORD=pass
 
 - Neo4j login/password: free to choose.
 
-- Create a Google Cloud Storage project, bucket, folder, and service account key (json) and paste their names here. The service account json has to be in the same directory as `app.py`.
+- Create an R2 bucket and S3 credentials with object read/write access.
 
 Install and run
 ---------------

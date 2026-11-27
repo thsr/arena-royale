@@ -8,12 +8,12 @@ import youtube_dl
 import const
 from utils import logging, flatten, extract_file_extension, video_to_thumbnail
 from db import g
-from gc_stuff import gc_stuff
+from r2_stuff import r2_stuff
 
 
 ARENA_USER_ID = os.environ.get('ARENA_USER_ID')
 ARENA_API_TOKEN = os.environ.get('ARENA_API_TOKEN')
-GCS_ARCHIVE_FOLDER = os.environ.get('GCS_ARCHIVE_FOLDER')
+R2_ARCHIVE_OBJECT = os.environ['R2_ARCHIVE_OBJECT'].strip('/')
 
 
 class Backup:
@@ -108,9 +108,9 @@ class User:
                 params={"per": per, "page": current_page + 1},
             )
             r = response.json()
-            
+
             res += r['channels']
-        
+
             current_page = r['current_page']
             total_pages = r['total_pages']
 
@@ -275,9 +275,9 @@ class Channel:
                 params={"per": per, "page": current_page + 1},
             )
             r = response.json()
-            
+
             res += r['channels']
-        
+
             current_page = r['current_page']
             total_pages = r['total_pages']
 
@@ -307,7 +307,7 @@ class Channel:
 
         while (current_page < total_pages):
             self.log(f"Fetching API: all blocks for this channel: page {str(current_page + 1)}/{str(total_pages)}")
-        
+
             response = requests.request(
                 "GET",
                 "http://api.are.na/v2/channels/" + str(self.id),
@@ -355,7 +355,7 @@ class Channel:
 
     def backup_blocks(self, cutoff_date=None):
         self.log("starting backup of blocks")
-        
+
         blocks_from_api = self.blocks_from_api()
         _, all_block_ids_from_db, _ = Block.fetch_all_from_db(returns=['ids'])
 
@@ -422,7 +422,7 @@ class Block:
         ).data()
 
         res_ids = [ o['id'] for o in res_raw ] if return_ids else None
-        
+
         res_dates = None
 
         if not return_raw:
@@ -453,7 +453,7 @@ class Block:
 
         while (current_page < total_pages):
             logging.warning(f"Fetching API: all blocks for channel {channel_id}: page {str(current_page + 1)}/{str(total_pages)}")
-        
+
             response = requests.request(
                 "GET",
                 "http://api.are.na/v2/channels/" + str(channel_id),
@@ -497,18 +497,19 @@ class Block:
     def save(self):
         # image_original stuff
         try:
-            url = self._block['image']['original']['url']
+            url = self._block['image']['original']['url']  # moved to BlockImage.src in v3 API
             ext = extract_file_extension(url)
-            destination = os.path.join(GCS_ARCHIVE_FOLDER, str(self._block['id']) + ext)
-            if not gc_stuff.check_if_file_exists(destination):
-                self.log("uploading image_original to GCS")
-                gcs_url = gc_stuff.upload_to_gcs(url, destination, make_public=True)
-                self._gcs_props['gcs_image_original_url'] = gcs_url
+            destination = os.path.join(R2_ARCHIVE_OBJECT, str(self.id) + ext)
+            if not r2_stuff.check_if_file_exists(destination):
+                self.log("uploading image_original to R2")
+                r2_stuff.upload_to_r2(url, destination)
             else:
-                self.log("GCS already exists")
-                self._gcs_props['gcs_image_original_url'] = gc_stuff.get_public_url(destination)
-        except:
+                self.log("R2 already exists")
+            self._gcs_props['gcs_image_original_url'] = r2_stuff.get_url(destination)
+        except (KeyError, TypeError):
             pass
+        except Exception as e:
+            self.log(str(e), error=True)
 
         # youtube-dl stuff
         try:
@@ -518,7 +519,7 @@ class Block:
                 or re.search(r'vimeo\.com\/[0-9_]+$', source_url)
                 or re.search(r'xvideos\.com\/video', source_url)
                 or re.search(r'pornhub\.com\/view_video.php\?viewkey\=[A-Za-z0-9_]+$', source_url)
-                ) and self._block['description'] != 'no gcs'
+                ) and self._block['description'] not in ('no r2', 'no gcs')
             ):
                 if re.search(r'xvideos\.com\/video', source_url):
                     ydl_opts = {'format': 'mp4-high'}
@@ -529,13 +530,13 @@ class Block:
                     url = info_dict.get('url')
                     headers = info_dict.get('http_headers')
                     ext = '.' + info_dict.get('ext')
-                    destination = os.path.join(GCS_ARCHIVE_FOLDER, str(self._block['id']) + '_youtubedl' + ext)
-                    if not gc_stuff.check_if_file_exists(destination):
-                        self.log("youtube-dl'ing to GCS")
-                        gcs_url = gc_stuff.upload_to_gcs(url, destination, make_public=True, headers=headers)
-                        self._gcs_props['gcs_youtubedl_url'] = gcs_url
+                    destination = os.path.join(R2_ARCHIVE_OBJECT, str(self.id) + '_youtubedl' + ext)
+                    if not r2_stuff.check_if_file_exists(destination):
+                        self.log("youtube-dl'ing to R2")
+                        r2_stuff.upload_to_r2(url, destination, headers=headers)
                     else:
-                        self.log("youtube-dl already exists in GCS")
+                        self.log("youtube-dl already exists in R2")
+                    self._gcs_props['gcs_youtubedl_url'] = r2_stuff.get_url(destination)
         except Exception as e:
             self.log(str(e), error=True)
 
@@ -545,21 +546,24 @@ class Block:
                 try:
                     url = self._block['attachment']['url']
                     ext = extract_file_extension(url)
-                    destination = os.path.join(GCS_ARCHIVE_FOLDER, str(self._block['id']) + ext)
-                    if not gc_stuff.check_if_file_exists(destination):
-                        self.log("uploading webm to GCS")
-                        gcs_url = gc_stuff.upload_to_gcs(url, destination, make_public=True)
-                        self._gcs_props['gcs_webm'] = gcs_url
-
-                        self.log("creating webm's thumb")
-                        thumbnail_file = video_to_thumbnail(self._block['attachment']['url'], self._block['id'])
-                        destination = os.path.join(GCS_ARCHIVE_FOLDER, '%s_webm_thumb.png' % str(self._block['id']))
-                        gcs_url = gc_stuff.upload_local_file_to_gcs(thumbnail_file, destination, make_public=True, content_type='image/png')
-                        self._gcs_props['gcs_webm_thumb'] = gcs_url
-                        os.remove(thumbnail_file)
-
+                    destination = os.path.join(R2_ARCHIVE_OBJECT, str(self.id) + ext)
+                    if not r2_stuff.check_if_file_exists(destination):
+                        self.log("uploading webm to R2")
+                        r2_stuff.upload_to_r2(url, destination)
                     else:
                         self.log("webm already exists")
+                    self._gcs_props['gcs_webm'] = r2_stuff.get_url(destination)
+
+                    destination = os.path.join(R2_ARCHIVE_OBJECT, '%s_webm_thumb.png' % str(self.id))
+                    if not r2_stuff.check_if_file_exists(destination):
+                        self.log("creating webm's thumb")
+                        thumbnail_file = video_to_thumbnail(url, self.id)
+                        try:
+                            r2_stuff.upload_local_file_to_r2(thumbnail_file, destination, content_type='image/png')
+                        finally:
+                            if thumbnail_file:
+                                os.remove(thumbnail_file)
+                    self._gcs_props['gcs_webm_thumb'] = r2_stuff.get_url(destination)
                 except Exception as e:
                     self.log(str(e), error=True)
 
