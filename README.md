@@ -20,7 +20,7 @@ R2_S3_API=https://account-id.eu.r2.cloudflarestorage.com
 R2_KEY_ID=access-key-id
 R2_SECRET=secret-access-key
 R2_ARCHIVE_BUCKET=bucket
-R2_ARCHIVE_OBJECT=archivefolder
+R2_ARCHIVE_PREFIX=archivefolder
 
 CRON_ENABLED=TRUE
 

@@ -13,7 +13,7 @@ from r2_stuff import r2_stuff
 
 ARENA_USER_ID = os.environ.get('ARENA_USER_ID')
 ARENA_API_TOKEN = os.environ.get('ARENA_API_TOKEN')
-R2_ARCHIVE_OBJECT = os.environ['R2_ARCHIVE_OBJECT'].strip('/')
+R2_ARCHIVE_PREFIX = os.environ['R2_ARCHIVE_PREFIX'].strip('/')
 
 
 class Backup:
@@ -499,7 +499,7 @@ class Block:
         try:
             url = self._block['image']['original']['url']  # moved to BlockImage.src in v3 API
             ext = extract_file_extension(url)
-            destination = os.path.join(R2_ARCHIVE_OBJECT, str(self.id) + ext)
+            destination = os.path.join(R2_ARCHIVE_PREFIX, str(self.id) + ext)
             if not r2_stuff.check_if_file_exists(destination):
                 self.log("uploading image_original to R2")
                 r2_stuff.upload_to_r2(url, destination)
@@ -530,7 +530,7 @@ class Block:
                     url = info_dict.get('url')
                     headers = info_dict.get('http_headers')
                     ext = '.' + info_dict.get('ext')
-                    destination = os.path.join(R2_ARCHIVE_OBJECT, str(self.id) + '_youtubedl' + ext)
+                    destination = os.path.join(R2_ARCHIVE_PREFIX, str(self.id) + '_youtubedl' + ext)
                     if not r2_stuff.check_if_file_exists(destination):
                         self.log("youtube-dl'ing to R2")
                         r2_stuff.upload_to_r2(url, destination, headers=headers)
@@ -546,7 +546,7 @@ class Block:
                 try:
                     url = self._block['attachment']['url']
                     ext = extract_file_extension(url)
-                    destination = os.path.join(R2_ARCHIVE_OBJECT, str(self.id) + ext)
+                    destination = os.path.join(R2_ARCHIVE_PREFIX, str(self.id) + ext)
                     if not r2_stuff.check_if_file_exists(destination):
                         self.log("uploading webm to R2")
                         r2_stuff.upload_to_r2(url, destination)
@@ -554,7 +554,7 @@ class Block:
                         self.log("webm already exists")
                     self._gcs_props['gcs_webm'] = r2_stuff.get_url(destination)
 
-                    destination = os.path.join(R2_ARCHIVE_OBJECT, '%s_webm_thumb.png' % str(self.id))
+                    destination = os.path.join(R2_ARCHIVE_PREFIX, '%s_webm_thumb.png' % str(self.id))
                     if not r2_stuff.check_if_file_exists(destination):
                         self.log("creating webm's thumb")
                         thumbnail_file = video_to_thumbnail(url, self.id)
