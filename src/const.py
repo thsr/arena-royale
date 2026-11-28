@@ -1,1 +1,0 @@
-CHANNELS_TO_TEST = []

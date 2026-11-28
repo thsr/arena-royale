@@ -2,7 +2,6 @@ from flask import Flask, jsonify, request, Response, render_template
 from flask_basicauth import BasicAuth
 import os
 
-import const
 from utils import flatten, logging
 from db import g
 from models import Backup, User, Channel, Block

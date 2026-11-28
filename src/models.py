@@ -5,7 +5,6 @@ import re
 import requests
 import youtube_dl
 
-import const
 from utils import logging, flatten, extract_file_extension, video_to_thumbnail
 from db import g
 from r2_stuff import r2_stuff
@@ -171,8 +170,7 @@ class User:
 
             # test mode
             if test_mode:
-                to_test=const.CHANNELS_TO_TEST
-                if c.id not in to_test:
+                if not (c.title or '').startswith('Test'):
                     c.log("skipping bcus testing")
                     continue
 
