@@ -1,0 +1,336 @@
+
+
+
+
+
+{{define "head"}}
+{{template "base_head" .}}
+<script src="/static/lazyload.min.js"></script>
+<script>
+    var columns = parseInt(localStorage.getItem("blockColumns"), 10);
+    if (!Number.isInteger(columns) || columns < 1) {
+        columns = 4;
+    }
+
+    var root = document.documentElement;
+    function updateColumns() {
+        root.style.setProperty('--block-columns', columns);
+        localStorage.setItem("blockColumns", columns);
+    }
+    updateColumns();
+
+    window.onload=function(){
+        var btnDown = document.getElementById('btnDown');
+        if (btnDown) {
+            btnDown.addEventListener('click', e => {
+                columns += 1;
+                updateColumns();
+            })
+        }
+        var btnUp = document.getElementById('btnUp')
+        if (btnUp) {
+            btnUp.addEventListener('click', e => {
+                columns = Math.max(1, columns - 1);
+                updateColumns();
+            });
+        }
+    }
+</script>
+<style type="text/css">
+    .blocks {
+        display: grid;
+        grid-gap: 2rem;
+        grid-template-columns: repeat(var(--block-columns), minmax(0, 1fr));
+        margin: 0 auto;
+        justify-items: center;
+        align-items: center;
+        justify-content: center;
+    }
+    .block {
+        width: 100%;
+        aspect-ratio: 1;
+        box-sizing: border-box;
+        overflow: hidden;
+        border: 1px solid #ddd;
+        background: var(--checker-pattern);
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+    }
+    .channel, .image, .text, .link, .embed, .attachment, .overlay {
+        grid-column: 1 / 2;
+        grid-row: 1 / 2;
+        min-width: 0;
+        min-height: 0;
+    }
+    .channel, .image, .embed, .attachment {
+        justify-self: center;
+        align-self: center;
+    }
+    .channel {
+        padding: 1rem;
+    }
+    .channel p {
+        margin: 0 0 .25em;
+        text-align: center;
+    }
+    .channel .title.public {
+        color:rgb(0, 180, 0);
+    }
+    .channel .title.private {
+        color:rgb(255, 0, 0);
+    }
+    .channel .title.closed {
+        color:rgb(0, 0, 255);
+    }
+    .channel .title {
+        font-size: 1.5rem;
+        font-weight: 300;
+    }
+    .image, .embed, .attachment {
+        width: 100%;
+        height: 100%;
+    }
+    .block img {
+        width: 100%;
+        height: 100%;
+        object-fit: scale-down;
+    }
+    .text {
+        padding: .5rem;
+        overflow: hidden;
+    }
+
+    .block .overlay {
+        justify-self: stretch;
+        align-self: stretch;
+        background: rgba(255, 255, 255, 0.9);
+        visibility: hidden;
+        width: 100%;
+        height: 100%;
+        display: grid;
+        grid-template-areas:
+            'e'
+            'a'
+            'a'
+            'a'
+            'c'
+            'd'
+            'b'
+            'b';
+        justify-items: center;
+        align-items: center;
+
+    }
+    .block:hover .overlay {
+        visibility: visible;
+    }
+    .overlay > * {
+        max-width: 100%;
+        overflow: hidden;
+        padding: .3rem;
+        box-sizing: border-box;
+        text-align: center;
+    }
+    .overlay ul {
+        display: inline;
+    }
+    .overlay li {
+        display: inline;
+    }
+    .overlay li + li {
+        margin-left: .3rem;
+    }
+    .overlay .links {
+        grid-area: a;
+    }
+    .overlay .title {
+        grid-area: c;
+    }
+    .overlay .source {
+        grid-area: d;
+    }
+    .overlay .meta {
+        grid-area: e;
+        text-align: left;
+        justify-self: start;
+        align-self: start;
+    }
+    .overlay .title, .overlay .source {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .overlay .channels {
+        grid-area: b;
+        overflow: hidden;
+    }
+    a.public-channel {
+        color:rgb(0, 180, 0);
+    }
+    a:hover.public-channel {
+        color:rgb(0, calc(180/2), 0);
+    }
+    a.private-channel {
+        color:rgb(255, 0, 0);
+    }
+    a:hover.private-channel {
+        color:rgb(calc(255/2), 0, 0);
+    }
+    a.closed-channel {
+        color:rgb(0, 0, 255);
+    }
+    a:hover.closed-channel {
+        color:rgb(0, 0, calc(255/2));
+    }
+    .overlay .channels a+a::before {
+        content: "\00a0/\00a0";
+        color: #777;
+    }
+</style>
+{{end}}
+
+
+
+
+{{define "nav"}}
+<ul>
+    {{with .ThisChannel}}
+        <li><a href="https://are.na/{{ .Neo4jData.user_slug }}/{{ .Neo4jData.slug }}" target="_blank">{{ .Neo4jData.title }} ({{ .Neo4jData.length }})</a></li>
+    {{end}}
+    <li>
+        <a id="btnDown" href="javascript:;"><i class="fa fa-th"></i></a>
+        <a id="btnUp" href="javascript:;"><i class="fa fa-th-large"></i></a>
+        {{if .PaginationPrevious}}
+             / <a href="{{ .PaginationPrevious }}"><i class="fa fa-arrow-circle-left"></i></a>
+        {{end}}
+        {{if .PaginationNext}}
+             / <a href="{{ .PaginationNext }}"><i class="fa fa-arrow-circle-right"></i></a>
+        {{end}}
+    </li>
+    <li>&nbsp;</li>
+    <li><a href="/blocks">All</a></li>
+    {{range .Channels}}
+    <li><a href="/blocks?channel={{ .ID }}" class="{{ .Neo4jData.status }}-channel">{{.Neo4jData.title}}</a></li>
+    {{end}}
+</ul>
+{{end}}
+
+
+
+
+{{define "content"}}
+<div class="blocks">
+    {{range .Blocks}}
+
+    <div class="block">
+        <div class="{{ lower .Type }}">
+
+            {{if eq .Type "Channel"}}
+                <p class="title {{ .Neo4jData.status }}">{{ .Neo4jData.title }}</p>
+                <p class="author">by {{ .Neo4jData.user_full_name }}</p>
+                <p class="count">{{ .Neo4jData.length }} blocks</p>
+            {{end}}
+
+            {{if .Neo4jData.image_original_url}}
+                <img class="lazy" data-src="{{ .Neo4jData.image_original_url }}" />
+            {{else if and (eq .Type "Attachment") .Neo4jData.gcs_webm_thumb}}
+                <img class="lazy" data-src="{{ .Neo4jData.gcs_webm_thumb }}" />
+            {{end}}
+
+            {{if eq .Type "Text"}}
+                {{ .Neo4jData.content }}
+            {{end}}
+        </div>
+        <div class="overlay">
+            {{if and .Neo4jData.title (ne .Type "Channel")}}
+                <div class="title">
+                    {{ .Neo4jData.title }}
+                </div>
+            {{end}}
+
+            {{if or .Neo4jData.connected_at .Type}}
+                <div class="meta">
+                    <ul>
+                        {{if .Neo4jData.connected_at}}
+                            <li>{{ date .Neo4jData.connected_at }}</li>
+                        {{end}}
+
+                        {{if .Type}}
+                            <li>{{ .Type }}</li>
+                        {{end}}
+                    </ul>
+                </div>
+            {{end}}
+
+            {{if .Neo4jData.source_url}}
+                <div class="source">
+                    <a href="{{ .Neo4jData.source_url }}" target="_blank">
+                        <i class="fa fa-link"></i> {{ or .Neo4jData.source_provider_name .Neo4jData.source_url }}
+                    </a>
+                </div>
+            {{end}}
+
+            <div class="channels">
+                {{range .Channels -}}
+                    <a title="{{ .Neo4jData.title }}" class="{{ .Neo4jData.status }}-channel" href="/blocks?channel={{ .ID }}">
+                        {{ .Neo4jData.title }}
+                    </a>
+                {{- end}}
+            </div>
+
+            <div class="links">
+                <ul>
+                    {{if eq .Type "Channel"}}
+                        <li><a href="https://www.are.na/{{ .Neo4jData.user_slug }}/{{ .Neo4jData.slug }}" target="_blank">Arena</a></li>
+                    {{else}}
+                        <li><a href="https://www.are.na/block/{{ .ID }}" target="_blank">Arena</a></li>
+                    {{end}}
+
+                    <li><a href="/jsonblock/{{ .ID }}" target="_blank">Json</a></li>
+
+                    {{if .Neo4jData.image_original_url}}
+                        <li><a href="{{ .Neo4jData.image_original_url }}" target="_blank">Image</a></li>
+                    {{end}}
+
+                    {{if .Neo4jData.attachment_url}}
+                        <li><a href="{{ .Neo4jData.attachment_url }}" target="_blank">Attch</a></li>
+                    {{end}}
+
+                    {{if .Neo4jData.gcs_youtubedl_url}}
+                        <li><a href="{{ .Neo4jData.gcs_youtubedl_url }}" target="_blank">CGS</a></li>
+                    {{end}}
+
+                    {{if .Neo4jData.gcs_webm}}
+                        <li><a href="{{ .Neo4jData.gcs_webm }}" target="_blank">GCS</a></li>
+                    {{end}}
+                </ul>
+            </div>
+
+        </div>
+    </div>
+    {{end}}
+
+    {{if .PaginationPrevious}}
+        <div><a href="{{ .PaginationPrevious }}">Previous</a></div>
+    {{end}}
+
+    {{if .PaginationNext}}
+        <div><a href="{{ .PaginationNext }}">Next</a></div>
+    {{end}}
+
+</div>
+{{end}}
+
+
+
+
+{{define "before_end_body"}}
+<script>
+    (function() {
+        var ll = new LazyLoad({
+            elements_selector: ".lazy"
+        });
+    })();
+</script>
+{{end}}
