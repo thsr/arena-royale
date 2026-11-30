@@ -280,11 +280,11 @@
                 </div>
             {{end}}
 
-            {{if or .Neo4jData.connected_at .Type}}
+            {{if or .ConnectedAt .Type}}
                 <div class="meta">
                     <ul>
-                        {{if .Neo4jData.connected_at}}
-                            <li>{{ date .Neo4jData.connected_at }}</li>
+                        {{if .ConnectedAt}}
+                            <li>{{ date .ConnectedAt }}</li>
                         {{end}}
 
                         {{if .Type}}

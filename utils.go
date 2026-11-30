@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// Store the R2 endpoint, credentials, and archive location used to sign media links.
 var r2Endpoint *url.URL
 var r2KeyID string
 var r2Secret string
@@ -18,7 +17,7 @@ var r2Bucket string
 var r2Prefix string
 
 func downloadProps(properties map[string]any) error {
-	// Refresh archived media links in properties using the same signing time.
+	// Refresh archived media links in properties using the same signing time
 	now := time.Now().UTC()
 	for _, field := range []string{"gcs_image_original_url", "gcs_youtubedl_url", "gcs_webm", "gcs_webm_thumb"} {
 		stored, _ := properties[field].(string)
@@ -26,7 +25,7 @@ func downloadProps(properties map[string]any) error {
 			continue
 		}
 
-		// Recover the object filename without retaining the stored URL's host or signature.
+		// Recover the object filename without retaining the stored URL's host or signature
 		parsed, err := url.Parse(stored)
 		if err != nil {
 			return fmt.Errorf("invalid archived URL in %s: %w", field, err)

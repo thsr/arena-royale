@@ -1,3 +1,37 @@
+// Keep this app flat and procedural. Read main and each handler from top to bottom:
+// startup in main, one function per handler, and small helpers for repeated work.
+// Treat application-level OOP with an allergy. Structs hold data; ordinary functions
+// perform operations. Do not attach behavior to records through receiver methods or mimic
+// classes with constructors, embedded types, function fields, or dependency bundles.
+// Do not introduce application/controller objects, services, repositories,
+// factories, interface hierarchies, or dependency-injection scaffolding. Avoid
+// getters, setters, and chains of helper calls that obscure the actual operations.
+// Using database/sql, net/http, and other library types and methods is normal;
+// the restriction concerns our application architecture, not Go's library APIs.
+// Extract a function only when it removes meaningful repetition or isolates a
+// concrete responsibility that makes the whole easier to follow. Keep business
+// decisions visible; do not recreate OOP layers using free functions instead.
+//
+// Read and parse route and query parameters at the top of each handler. Keep the
+// SQL, row decoding, page assembly, and response handling visible in that handler.
+// Return early on errors instead of nesting the successful path. Keep constants
+// local when only one handler uses them.
+//
+// Keep SQL inline and parameterize request values. Prefer joins and aggregation
+// to extra queries, lookup maps, and assembly passes when they express the result
+// clearly. Preserve block-level pagination and distinguish eligibility joins from
+// joins that collect related data. Do not hide these decisions behind helpers.
+//
+// Separate meaningful steps with blank lines and short one-line comments such as
+// "Populate page.Blocks" or "Build page navigation". Describe the action and its
+// business result, naming the affected variable when useful. Regroup code when
+// its purpose changes rather than retaining old comment boundaries. Do not narrate
+// every statement or repeat the implementation in prose. Use inline comments only
+// for non-obvious constraints or exceptions.
+//
+// Prefer standard library packages, adding dependencies only for concrete needs.
+// Preserve template markup, CSS, and layout unless a change is required or
+// explicitly requested.
 package main
 
 import (
@@ -21,15 +55,14 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-// Keep each block's database fields alongside its parent channels for display.
 type Block struct {
-	ID        int64
-	Type      string
-	Neo4jData map[string]any
-	Channels  []Block
+	ID          int64
+	Type        string
+	Neo4jData   map[string]any
+	ConnectedAt string
+	Channels    []Block
 }
 
-// Group the blocks, sidebar channels, and navigation links rendered on one page.
 type Page struct {
 	Blocks             []Block
 	Channels           []Block
@@ -38,7 +71,6 @@ type Page struct {
 	PaginationNext     string
 }
 
-// Share the database, parsed templates, and expected credentials across requests.
 var db *sql.DB
 var views *template.Template
 var usernameHash [32]byte
@@ -46,29 +78,30 @@ var passwordHash [32]byte
 var arenaUserID int64
 
 func main() {
-	// Load .env settings without replacing exported environment variables.
+	// Load .env settings
 	err := godotenv.Load(".env")
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			log.Fatal(err)
 		}
 	}
-	// Reject missing credentials, sidebar owner, and R2 settings before accepting requests.
+	// Reject missing envs
 	for _, name := range []string{"BASIC_AUTH_USERNAME", "BASIC_AUTH_PASSWORD", "ARENA_USER_ID", "R2_S3_API", "R2_KEY_ID", "R2_SECRET", "R2_ARCHIVE_BUCKET"} {
 		if os.Getenv(name) == "" {
 			log.Fatalf("%s must be set", name)
 		}
 	}
-	// Parse ARENA_USER_ID for sidebar channel selection
+	// Parse ARENA_USER_ID for sidebar
 	arenaUserID, err = strconv.ParseInt(os.Getenv("ARENA_USER_ID"), 10, 64)
 	if err != nil || arenaUserID < 1 {
 		log.Fatal("ARENA_USER_ID must be a positive integer")
 	}
 
-	// Hash the configured credentials for constant-time comparisons on each request.
+	// Basic auth settings
 	usernameHash = sha256.Sum256([]byte(os.Getenv("BASIC_AUTH_USERNAME")))
 	passwordHash = sha256.Sum256([]byte(os.Getenv("BASIC_AUTH_PASSWORD")))
-	// Validate the R2 endpoint and load the settings used to sign archived media links.
+
+	// Validate the R2 endpoint and load the settings used to sign media links
 	r2Endpoint, err = url.Parse(os.Getenv("R2_S3_API"))
 	if err != nil {
 		log.Fatal("invalid R2_S3_API: ", err)
@@ -84,7 +117,7 @@ func main() {
 	r2Bucket = os.Getenv("R2_ARCHIVE_BUCKET")
 	r2Prefix = strings.Trim(os.Getenv("R2_ARCHIVE_PREFIX"), "/")
 
-	// Open databasePath read-only and disable writes on every SQLite connection.
+	// Open db read-only and disable writes on every SQLite connection
 	databasePath := os.Getenv("SQLITE_PATH")
 	if databasePath == "" {
 		databasePath = "db.sqlite"
@@ -105,7 +138,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// Parse the page templates into views and register lowercase and date formatting.
+	// Parse the page templates into views and register formatting funcs
 	views, err = template.New("layout.html").Funcs(template.FuncMap{
 		"lower": strings.ToLower,
 		"date":  datePrefix,
@@ -114,7 +147,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// Register the page, JSON, and static routes behind one Basic Auth check.
+	// Routing, basic auth and serve
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /blocks", blocks)
 	mux.HandleFunc("GET /blocks/{page}", blocks)
@@ -139,7 +172,6 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 	channelArgument := r.PathValue("channel")
 	nsfwArgument := r.URL.Query().Get("nsfw")
 
-	// Parse pageNumber and channelID
 	pageNumber := 1
 	if pageArgument != "" {
 		var err error
@@ -166,26 +198,15 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 	}
 	offset := (pageNumber - 1) * blocksPerPage
 
-	// Build membershipFilter to select one channel, all channels, or non-private channels
-	membershipFilter := "c.type = 'Channel' AND json_extract(c.neo4j_data, '$.status') <> 'private'"
-	var filterArguments []any
-	if nsfwArgument != "" {
-		membershipFilter = "c.type = 'Channel'"
-	}
-	if channelID != 0 {
-		membershipFilter = "c.type = 'Channel' AND c.id = ?"
-		filterArguments = append(filterArguments, channelID)
-	}
-
-	// Populate page.ThisChannel with the selected channel, or return 404 if missing
+	// Populate page.ThisChannel with the selected channel, 404 if missing
 	var page Page
 	if channelID != 0 {
 		channel := Block{}
 		var properties []byte
 		err := db.QueryRowContext(r.Context(), `
-			SELECT id, type, neo4j_data
-			FROM blocks
-			WHERE id = ? AND type = 'Channel'
+			select id, type, neo4j_data
+			from blocks
+			where id = ? and type = 'Channel'
 		`, channelID).Scan(&channel.ID, &channel.Type, &properties)
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
@@ -202,27 +223,50 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 		page.ThisChannel = &channel
 	}
 
-	// Populate page.Blocks with one page of distinct blocks matching membershipFilter
+	// Select current blocks and with their parent channels
+	membershipFilter := "json_extract(C.neo4j_data, '$.status') <> 'private'"
+	var filterArguments []any
+	if nsfwArgument != "" {
+		membershipFilter = "1 = 1"
+	}
+	if channelID != 0 {
+		membershipFilter = "C.id = ?"
+		filterArguments = append(filterArguments, channelID)
+	}
 	rows, err := db.QueryContext(r.Context(), `
-		SELECT DISTINCT b.id, b.type, b.neo4j_data
-		FROM blocks b
-		JOIN connections cn ON cn.child_id = b.id
-		JOIN blocks c ON c.id = cn.channel_id
-		WHERE `+membershipFilter+`
-		ORDER BY json_extract(b.neo4j_data, '$.connected_at') DESC, b.id DESC
-		LIMIT ?
-		OFFSET ?
+		select
+			B.id,
+			B.type,
+			B.neo4j_data,
+			coalesce(max(CON.connected_at), '') as connected_at,
+			json_group_array(
+				distinct json_object(
+					'ID', PARC.id,
+					'Type', PARC.type,
+					'Neo4jData', json(PARC.neo4j_data)
+				) order by PARC.id
+			) as channels
+		from blocks B
+		join connections CON on B.id = CON.child_id
+		join blocks C on CON.channel_id = C.id and C.type = 'Channel'
+		join connections PAR on B.id = PAR.child_id
+		join blocks PARC on PARC.id = PAR.channel_id and PARC.type = 'Channel'
+		where `+membershipFilter+`
+		group by B.id
+		order by max(CON.connected_at) desc, B.id desc
+		limit ?
+		offset ?
 	`, append(filterArguments, blocksPerPage, offset)...)
 	if err != nil {
 		serverError(w, err)
 		return
 	}
-	blockPositions := make(map[int64]int)
-	var blockArguments []any
+
+	// Populate page.Blocks
 	for rows.Next() {
 		var block Block
-		var properties []byte
-		if err := rows.Scan(&block.ID, &block.Type, &properties); err != nil {
+		var properties, channels []byte
+		if err := rows.Scan(&block.ID, &block.Type, &properties, &block.ConnectedAt, &channels); err != nil {
 			rows.Close()
 			serverError(w, err)
 			return
@@ -232,13 +276,16 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 			serverError(w, err)
 			return
 		}
+		if err := json.Unmarshal(channels, &block.Channels); err != nil {
+			rows.Close()
+			serverError(w, err)
+			return
+		}
 		if err := downloadProps(block.Neo4jData); err != nil {
 			rows.Close()
 			serverError(w, err)
 			return
 		}
-		blockPositions[block.ID] = len(page.Blocks)
-		blockArguments = append(blockArguments, block.ID)
 		page.Blocks = append(page.Blocks, block)
 	}
 	err = rows.Err()
@@ -248,53 +295,13 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Populate each page.Blocks entry's Channels with its parents matching membershipFilter.
-	if len(page.Blocks) > 0 {
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(page.Blocks)), ",")
-		rows, err = db.QueryContext(r.Context(), `
-			SELECT DISTINCT cn.child_id, c.id, c.type, c.neo4j_data
-			FROM connections cn
-			JOIN blocks c ON c.id = cn.channel_id
-			WHERE cn.child_id IN (`+placeholders+`)
-				AND `+membershipFilter+`
-			ORDER BY c.id
-		`, append(blockArguments, filterArguments...)...)
-		if err != nil {
-			serverError(w, err)
-			return
-		}
-		for rows.Next() {
-			var childID int64
-			var channel Block
-			var properties []byte
-			if err := rows.Scan(&childID, &channel.ID, &channel.Type, &properties); err != nil {
-				rows.Close()
-				serverError(w, err)
-				return
-			}
-			if err := json.Unmarshal(properties, &channel.Neo4jData); err != nil {
-				rows.Close()
-				serverError(w, err)
-				return
-			}
-			position := blockPositions[childID]
-			page.Blocks[position].Channels = append(page.Blocks[position].Channels, channel)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			serverError(w, err)
-			return
-		}
-	}
-
-	// Populate page.Channels with the configured owner's channels for the sidebar
+	// Sidebar: populate page.Channels
 	rows, err = db.QueryContext(r.Context(), `
-		SELECT id, type, neo4j_data
-		FROM blocks
-		WHERE type = 'Channel'
-			AND json_extract(neo4j_data, '$.owner_id') = ?
-		ORDER BY json_extract(neo4j_data, '$.added_to_at') DESC, id DESC
+		select id, type, neo4j_data
+		from blocks
+		where type = 'Channel'
+			and json_extract(neo4j_data, '$.owner_id') = ?
+		order by json_extract(neo4j_data, '$.added_to_at') desc, id desc
 	`, arenaUserID)
 	if err != nil {
 		serverError(w, err)
