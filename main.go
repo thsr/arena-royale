@@ -23,8 +23,12 @@
 // joins that collect related data. Do not hide these decisions behind helpers.
 //
 // Separate meaningful steps with blank lines and short one-line comments such as
-// "Populate page.Blocks" or "Build page navigation". Describe the action and its
-// business result, naming the affected variable when useful. Regroup code when
+// "Populate page.Blocks" or "Build page navigation".
+// Read the contents, context, style, voice of the comments: they serve to separate
+// groups or blocks of logic that works towards the same business result. For example
+// notice how inside `func blocks()` we delimit "Populate page.ThisChannel"
+// then "Populate page.Blocks" etc. Each of these page.* are raw materials for the
+// final purpose of the func: i.e. serving the blocks template. Regroup code when
 // its purpose changes rather than retaining old comment boundaries. Do not narrate
 // every statement or repeat the implementation in prose. Use inline comments only
 // for non-obvious constraints or exceptions.
@@ -117,7 +121,7 @@ func main() {
 	r2Bucket = os.Getenv("R2_ARCHIVE_BUCKET")
 	r2Prefix = strings.Trim(os.Getenv("R2_ARCHIVE_PREFIX"), "/")
 
-	// Open db read-only and disable writes on every SQLite connection
+	// Open the existing database for reads and backup writes
 	databasePath := os.Getenv("SQLITE_PATH")
 	if databasePath == "" {
 		databasePath = "db.sqlite"
@@ -127,7 +131,7 @@ func main() {
 		log.Fatal(err)
 	}
 	databaseURL := url.URL{Scheme: "file", Path: databasePath}
-	databaseURL.RawQuery = "mode=ro&_query_only=on&_foreign_keys=on&_busy_timeout=5000"
+	databaseURL.RawQuery = "mode=rw&_foreign_keys=on&_busy_timeout=5000"
 	db, err = sql.Open("sqlite3", databaseURL.String())
 	if err != nil {
 		log.Fatal(err)
@@ -149,6 +153,7 @@ func main() {
 
 	// Routing, basic auth and serve
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /backup", backupUser)
 	mux.HandleFunc("GET /blocks", blocks)
 	mux.HandleFunc("GET /blocks/{page}", blocks)
 	mux.HandleFunc("GET /blocks/c/{channel}", blocks)
@@ -204,7 +209,7 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 		channel := Block{}
 		var properties []byte
 		err := db.QueryRowContext(r.Context(), `
-			select id, type, neo4j_data
+			select id, type, coalesce(neo4j_data, '{}')
 			from blocks
 			where id = ? and type = 'Channel'
 		`, channelID).Scan(&channel.ID, &channel.Type, &properties)
@@ -237,13 +242,13 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 		select
 			B.id,
 			B.type,
-			B.neo4j_data,
+			coalesce(B.neo4j_data, '{}'),
 			coalesce(max(CON.connected_at), '') as connected_at,
 			json_group_array(
 				distinct json_object(
 					'ID', PARC.id,
 					'Type', PARC.type,
-					'Neo4jData', json(PARC.neo4j_data)
+					'Neo4jData', json(coalesce(PARC.neo4j_data, '{}'))
 				) order by PARC.id
 			) as channels
 		from blocks B
@@ -297,7 +302,7 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 
 	// Sidebar: populate page.Channels
 	rows, err = db.QueryContext(r.Context(), `
-		select id, type, neo4j_data
+		select id, type, coalesce(neo4j_data, '{}')
 		from blocks
 		where type = 'Channel'
 			and json_extract(neo4j_data, '$.owner_id') = ?
@@ -361,7 +366,7 @@ func jsonBlock(w http.ResponseWriter, r *http.Request) {
 
 	// Read the block properties, 404 if does not exist
 	var properties []byte
-	err = db.QueryRowContext(r.Context(), "SELECT neo4j_data FROM blocks WHERE id = ?", id).Scan(&properties)
+	err = db.QueryRowContext(r.Context(), "SELECT coalesce(neo4j_data, '{}') FROM blocks WHERE id = ?", id).Scan(&properties)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return

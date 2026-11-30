@@ -1,53 +1,51 @@
--- Current schema snapshot for db.sqlite, not a migration or a data dump.
--- Execute against an empty SQLite database to recreate the schema.
--- JSON and DATETIME are declared types, not enforced storage formats in SQLite.
--- Foreign-key enforcement must be enabled on each application connection.
 PRAGMA foreign_keys = ON;
 
 BEGIN;
 
 CREATE TABLE users (
-    -- API user ID.
     id INTEGER PRIMARY KEY,
-    -- User-prefixed properties copied from the most recently updated source
-    -- channel. Original user_* names and values are retained without refactoring.
-    neo4j_data JSON NOT NULL CHECK (json_valid(neo4j_data))
+    -- Preserve flattened legacy properties; API-only users have no Neo4j data.
+    neo4j_data JSON CHECK (neo4j_data IS NULL OR json_valid(neo4j_data)),
+    -- Latest embedded User object observed during backup.
+    api_v3_data JSON CHECK (api_v3_data IS NULL OR json_valid(api_v3_data))
 );
 
--- Both Neo4j n:Block and n:Channel share this table, keyed by their API IDs.
--- Current type values include Image, Link, Embed, Attachment, Text, Block,
--- and Channel. The column is nullable and its values are not constrained.
--- class='Media' became type = 'Embed' while migrating to match v3 API, their JSON is unchanged.
 CREATE TABLE blocks (
     id INTEGER PRIMARY KEY,
     type TEXT,
-    -- Complete properties from the selected Neo4j node, retaining flattened keys.
-    -- For channel IDs present under both Neo4j labels, the newer payload won.
-    neo4j_data JSON NOT NULL CHECK (json_valid(neo4j_data))
+    -- Preserve flattened legacy properties; API-only content has no Neo4j data.
+    neo4j_data JSON CHECK (neo4j_data IS NULL OR json_valid(neo4j_data)),
+    created_at DATETIME,
+    updated_at DATETIME,
+    -- Source content without the channel-specific connection object.
+    api_v3_data JSON CHECK (api_v3_data IS NULL OR json_valid(api_v3_data)),
+    -- Backup trigger time. For channels, advances only after their contents scan succeeds.
+    last_backup_at DATETIME,
+    media_data JSON CHECK (media_data IS NULL OR json_valid(media_data)),
+    media_error JSON CHECK (media_error IS NULL OR json_valid(media_error)),
+    ytdlp_data JSON CHECK (ytdlp_data IS NULL OR json_valid(ytdlp_data)),
+    ytdlp_error JSON CHECK (ytdlp_error IS NULL OR json_valid(ytdlp_error)),
+    ffmpeg_data JSON CHECK (ffmpeg_data IS NULL OR json_valid(ffmpeg_data)),
+    ffmpeg_error JSON CHECK (ffmpeg_error IS NULL OR json_valid(ffmpeg_error))
 );
 
--- Memberships migrated only from existing Neo4j OWNS relationships so orphan "Channel" blocks might exist
--- A foreign key enforces existence, not type: the application must also require
--- the referenced channel to have blocks.type = 'Channel'.
+-- User-created channels. Legacy memberships came from Neo4j OWNS relationships.
+-- The application checks channel_id refers to blocks.type = 'Channel'.
 CREATE TABLE user_channels (
     user_id INTEGER NOT NULL REFERENCES users(id),
     channel_id INTEGER NOT NULL REFERENCES blocks(id),
     PRIMARY KEY (user_id, channel_id)
 );
 
--- Directed membership: child_id belongs to the parent channel_id.
--- As with user_channels, channel_id must refer to blocks.type = 'Channel'; this rule
--- is not enforced by the schema. child_id may refer to any block type.
 CREATE TABLE connections (
-    -- Local SQLite-generated identity, NOT an API connection ID.
-    -- Omitting id on INSERT assigns a rowid; AUTOINCREMENT is not required.
+    -- Local identity remains separate from the API identity to preserve migrated rows.
     id INTEGER PRIMARY KEY,
+    arena_connection_id INTEGER UNIQUE,
     channel_id INTEGER NOT NULL REFERENCES blocks(id),
     child_id INTEGER NOT NULL REFERENCES blocks(id),
-    -- Migrated values are ISO 8601 UTC strings copied from the child block's
-    -- connected_at, not from the relationship. For shared children, the same
-    -- approximate timestamp can therefore appear under multiple channels.
-    connected_at DATETIME
+    -- Legacy values are approximate until replaced by connection.connected_at from v3.
+    connected_at DATETIME,
+    api_v3_data JSON CHECK (api_v3_data IS NULL OR json_valid(api_v3_data))
 );
 
 -- Endpoint pairs are deliberately not unique: each edge has its own identity.

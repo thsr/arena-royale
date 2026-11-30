@@ -35,7 +35,11 @@ BASIC_AUTH_PASSWORD=pass
     curl -X GET https://api.are.na/v2/users/<your-slug-here>
     ```
 
-- Neo4j login/password: free to choose.
+- `BACKUP_TEST_MODE`: defaults to `true`. Only channel titles starting with `Test` are backed up. Set to `false` for all user-created channels.
+
+- `SQLITE_PATH`: Go database path, defaults to `db.sqlite`.
+
+- Neo4j login/password: free to choose (legacy Flask app).
 
 - Create an R2 bucket and S3 credentials with object read/write access.
 
@@ -64,12 +68,13 @@ Usage
 
 ### Endpoints:
 
-Create and back up new blocks and channels for user:
+Back up user-created channels and their newly connected blocks (basic auth required).
+The Go endpoint uses API v3; media downloading is not implemented yet:
 ```
 curl -X POST localhost:5036/backup
 ```
 
-Delete the entire database, then back up everything:
+Delete the entire database, then back up everything (legacy Flask app only):
 ```
 curl -X POST localhost:5036/backup/reset
 ```
