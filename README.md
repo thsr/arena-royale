@@ -82,4 +82,4 @@ All backed up blocks and channels:
 - `localhost:5036/blocks?nsfw=1` includes blocks from channels with "private" status
 
 All backed up blocks and channels for **\<channel id\>**:
-- `localhost:5036/blocks?channel=<channel id>`
+- `localhost:5036/blocks/c/<channel id>`

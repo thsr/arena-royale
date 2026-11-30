@@ -19,19 +19,45 @@
     }
     updateColumns();
 
+    var margins = parseInt(localStorage.getItem("contentMargins"), 10);
+    if (!Number.isInteger(margins) || margins < 2) {
+        margins = 2;
+    }
+
+    function updateMargins() {
+        root.style.setProperty('--content-margins', margins + 'rem');
+        localStorage.setItem("contentMargins", margins);
+    }
+    updateMargins();
+
     window.onload=function(){
         var btnDown = document.getElementById('btnDown');
         if (btnDown) {
             btnDown.addEventListener('click', e => {
                 columns += 1;
                 updateColumns();
-            })
+            });
         }
-        var btnUp = document.getElementById('btnUp')
+        var btnUp = document.getElementById('btnUp');
         if (btnUp) {
             btnUp.addEventListener('click', e => {
                 columns = Math.max(1, columns - 1);
                 updateColumns();
+            });
+        }
+
+        var btnCompress = document.getElementById('btnCompress');
+        if (btnCompress) {
+            btnCompress.addEventListener('click', e => {
+                margins += 6;
+                updateMargins();
+            });
+        }
+        var btnExpand = document.getElementById('btnExpand');
+        if (btnExpand) {
+            btnExpand.addEventListener('click', e => {
+                margins = Math.max(2, margins - 6);
+                updateMargins();
             });
         }
     }
@@ -201,17 +227,22 @@
     <li>
         <a id="btnDown" href="javascript:;"><i class="fa fa-th"></i></a>
         <a id="btnUp" href="javascript:;"><i class="fa fa-th-large"></i></a>
+        /
+        <a id="btnCompress" href="javascript:;"><i class="fa fa-compress"></i></a>
+        <a id="btnExpand" href="javascript:;"><i class="fa fa-expand"></i></a>
+    </li>
+    <li>
         {{if .PaginationPrevious}}
-             / <a href="{{ .PaginationPrevious }}"><i class="fa fa-arrow-circle-left"></i></a>
+             <a href="{{ .PaginationPrevious }}"><i class="fa fa-arrow-circle-left"></i></a>
         {{end}}
         {{if .PaginationNext}}
-             / <a href="{{ .PaginationNext }}"><i class="fa fa-arrow-circle-right"></i></a>
+             <a href="{{ .PaginationNext }}"><i class="fa fa-arrow-circle-right"></i></a>
         {{end}}
+        <br/>
     </li>
-    <li>&nbsp;</li>
     <li><a href="/blocks">All</a></li>
     {{range .Channels}}
-    <li><a href="/blocks?channel={{ .ID }}" class="{{ .Neo4jData.status }}-channel">{{.Neo4jData.title}}</a></li>
+    <li><a href="/blocks/c/{{ .ID }}" class="{{ .Neo4jData.status }}-channel">{{.Neo4jData.title}}</a></li>
     {{end}}
 </ul>
 {{end}}
@@ -273,7 +304,7 @@
 
             <div class="channels">
                 {{range .Channels -}}
-                    <a title="{{ .Neo4jData.title }}" class="{{ .Neo4jData.status }}-channel" href="/blocks?channel={{ .ID }}">
+                    <a title="{{ .Neo4jData.title }}" class="{{ .Neo4jData.status }}-channel" href="/blocks/c/{{ .ID }}">
                         {{ .Neo4jData.title }}
                     </a>
                 {{- end}}

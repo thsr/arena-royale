@@ -43,6 +43,7 @@ var db *sql.DB
 var views *template.Template
 var usernameHash [32]byte
 var passwordHash [32]byte
+var arenaUserID int64
 
 func main() {
 	// Load .env settings without replacing exported environment variables.
@@ -52,12 +53,18 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	// Reject missing credentials and R2 settings before accepting requests.
-	for _, name := range []string{"BASIC_AUTH_USERNAME", "BASIC_AUTH_PASSWORD", "R2_S3_API", "R2_KEY_ID", "R2_SECRET", "R2_ARCHIVE_BUCKET"} {
+	// Reject missing credentials, sidebar owner, and R2 settings before accepting requests.
+	for _, name := range []string{"BASIC_AUTH_USERNAME", "BASIC_AUTH_PASSWORD", "ARENA_USER_ID", "R2_S3_API", "R2_KEY_ID", "R2_SECRET", "R2_ARCHIVE_BUCKET"} {
 		if os.Getenv(name) == "" {
 			log.Fatalf("%s must be set", name)
 		}
 	}
+	// Parse ARENA_USER_ID for sidebar channel selection
+	arenaUserID, err = strconv.ParseInt(os.Getenv("ARENA_USER_ID"), 10, 64)
+	if err != nil || arenaUserID < 1 {
+		log.Fatal("ARENA_USER_ID must be a positive integer")
+	}
+
 	// Hash the configured credentials for constant-time comparisons on each request.
 	usernameHash = sha256.Sum256([]byte(os.Getenv("BASIC_AUTH_USERNAME")))
 	passwordHash = sha256.Sum256([]byte(os.Getenv("BASIC_AUTH_PASSWORD")))
@@ -111,6 +118,8 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /blocks", blocks)
 	mux.HandleFunc("GET /blocks/{page}", blocks)
+	mux.HandleFunc("GET /blocks/c/{channel}", blocks)
+	mux.HandleFunc("GET /blocks/c/{channel}/{page}", blocks)
 	mux.HandleFunc("GET /jsonblock/{id}", jsonBlock)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.Dir("static"))))
 	server := http.Server{
@@ -124,36 +133,23 @@ func main() {
 }
 
 func blocks(w http.ResponseWriter, r *http.Request) {
-	// Calculate offset from pageNumber and per, defaulting invalid per values to 500.
+	const blocksPerPage = 500
+
+	pageArgument := r.PathValue("page")
+	channelArgument := r.PathValue("channel")
+	nsfwArgument := r.URL.Query().Get("nsfw")
+
+	// Parse pageNumber and channelID
 	pageNumber := 1
-	if r.PathValue("page") != "" {
+	if pageArgument != "" {
 		var err error
-		pageNumber, err = strconv.Atoi(r.PathValue("page"))
+		pageNumber, err = strconv.Atoi(pageArgument)
 		if err != nil || pageNumber < 1 {
 			http.Error(w, "Invalid page", http.StatusBadRequest)
 			return
 		}
 	}
-	per := 500
-	if r.URL.Query().Get("per") != "" {
-		parsed, err := strconv.Atoi(r.URL.Query().Get("per"))
-		if err == nil {
-			per = parsed
-		}
-	}
-	if per < 1 {
-		http.Error(w, "Invalid per", http.StatusBadRequest)
-		return
-	}
-	if pageNumber-1 > int(^uint(0)>>1)/per {
-		http.Error(w, "Page is too large", http.StatusBadRequest)
-		return
-	}
-	offset := (pageNumber - 1) * per
-
-	// Build membershipFilter to select one channel, all channels, or non-private channels.
 	channelID := int64(0)
-	channelArgument := r.URL.Query().Get("channel")
 	if channelArgument != "" {
 		var err error
 		channelID, err = strconv.ParseInt(channelArgument, 10, 64)
@@ -162,9 +158,18 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
+	// Calculate offset without overflowing the SQL pagination int
+	if pageNumber-1 > int(^uint(0)>>1)/blocksPerPage {
+		http.Error(w, "Page is too large", http.StatusBadRequest)
+		return
+	}
+	offset := (pageNumber - 1) * blocksPerPage
+
+	// Build membershipFilter to select one channel, all channels, or non-private channels
 	membershipFilter := "c.type = 'Channel' AND json_extract(c.neo4j_data, '$.status') <> 'private'"
 	var filterArguments []any
-	if r.URL.Query().Get("nsfw") != "" {
+	if nsfwArgument != "" {
 		membershipFilter = "c.type = 'Channel'"
 	}
 	if channelID != 0 {
@@ -172,13 +177,15 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 		filterArguments = append(filterArguments, channelID)
 	}
 
-	// Populate page.ThisChannel with the selected channel, or return 404 if it is missing.
+	// Populate page.ThisChannel with the selected channel, or return 404 if missing
 	var page Page
 	if channelID != 0 {
 		channel := Block{}
 		var properties []byte
 		err := db.QueryRowContext(r.Context(), `
-			SELECT id, type, neo4j_data FROM blocks WHERE id = ? AND type = 'Channel'
+			SELECT id, type, neo4j_data
+			FROM blocks
+			WHERE id = ? AND type = 'Channel'
 		`, channelID).Scan(&channel.ID, &channel.Type, &properties)
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
@@ -195,20 +202,17 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 		page.ThisChannel = &channel
 	}
 
-	// Populate page.Blocks with one page of distinct blocks matching membershipFilter.
-	arguments := append([]any{}, filterArguments...)
-	arguments = append(arguments, per, offset)
+	// Populate page.Blocks with one page of distinct blocks matching membershipFilter
 	rows, err := db.QueryContext(r.Context(), `
-		SELECT b.id, b.type, b.neo4j_data
+		SELECT DISTINCT b.id, b.type, b.neo4j_data
 		FROM blocks b
-		WHERE EXISTS (
-			SELECT 1 FROM connections cn
-			JOIN blocks c ON c.id = cn.channel_id
-			WHERE cn.child_id = b.id AND `+membershipFilter+`
-		)
+		JOIN connections cn ON cn.child_id = b.id
+		JOIN blocks c ON c.id = cn.channel_id
+		WHERE `+membershipFilter+`
 		ORDER BY json_extract(b.neo4j_data, '$.connected_at') DESC, b.id DESC
-		LIMIT ? OFFSET ?
-	`, arguments...)
+		LIMIT ?
+		OFFSET ?
+	`, append(filterArguments, blocksPerPage, offset)...)
 	if err != nil {
 		serverError(w, err)
 		return
@@ -247,13 +251,14 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 	// Populate each page.Blocks entry's Channels with its parents matching membershipFilter.
 	if len(page.Blocks) > 0 {
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(page.Blocks)), ",")
-		arguments = append(blockArguments, filterArguments...)
 		rows, err = db.QueryContext(r.Context(), `
 			SELECT DISTINCT cn.child_id, c.id, c.type, c.neo4j_data
-			FROM connections cn JOIN blocks c ON c.id = cn.channel_id
-			WHERE cn.child_id IN (`+placeholders+`) AND `+membershipFilter+`
+			FROM connections cn
+			JOIN blocks c ON c.id = cn.channel_id
+			WHERE cn.child_id IN (`+placeholders+`)
+				AND `+membershipFilter+`
 			ORDER BY c.id
-		`, arguments...)
+		`, append(blockArguments, filterArguments...)...)
 		if err != nil {
 			serverError(w, err)
 			return
@@ -283,11 +288,14 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Populate page.Channels with the configured owner's channels for the sidebar.
+	// Populate page.Channels with the configured owner's channels for the sidebar
 	rows, err = db.QueryContext(r.Context(), `
-		SELECT id, type, neo4j_data FROM blocks WHERE type = 'Channel' AND json_extract(neo4j_data, '$.owner_id') = 33234
+		SELECT id, type, neo4j_data
+		FROM blocks
+		WHERE type = 'Channel'
+			AND json_extract(neo4j_data, '$.owner_id') = ?
 		ORDER BY json_extract(neo4j_data, '$.added_to_at') DESC, id DESC
-	`)
+	`, arenaUserID)
 	if err != nil {
 		serverError(w, err)
 		return
@@ -314,19 +322,19 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Build page navigation links, retaining only channel and offering Next for 500 blocks.
-	paginationArgument := ""
-	if channelArgument != "" {
-		paginationArgument = "?channel=" + url.QueryEscape(channelArgument)
+	// Build page navigation
+	paginationPath := "/blocks"
+	if channelID != 0 {
+		paginationPath += "/c/" + strconv.FormatInt(channelID, 10)
 	}
 	if pageNumber != 1 {
-		page.PaginationPrevious = "/blocks/" + strconv.Itoa(pageNumber-1) + paginationArgument
+		page.PaginationPrevious = paginationPath + "/" + strconv.Itoa(pageNumber-1)
 	}
-	if len(page.Blocks) == 500 {
-		page.PaginationNext = "/blocks/" + strconv.Itoa(pageNumber+1) + paginationArgument
+	if len(page.Blocks) == blocksPerPage {
+		page.PaginationNext = paginationPath + "/" + strconv.Itoa(pageNumber+1)
 	}
 
-	// Render page into output before sending HTML so template errors return a clean 500.
+	// Render
 	var output bytes.Buffer
 	if err := views.ExecuteTemplate(&output, "layout.html", page); err != nil {
 		serverError(w, err)
@@ -337,12 +345,14 @@ func blocks(w http.ResponseWriter, r *http.Request) {
 }
 
 func jsonBlock(w http.ResponseWriter, r *http.Request) {
-	// Read properties for the requested block ID, returning 400 for invalid IDs or 404 for missing blocks.
+	// Parse the block ID from the route
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id < 1 {
 		http.Error(w, "Invalid block ID", http.StatusBadRequest)
 		return
 	}
+
+	// Read the block properties, 404 if does not exist
 	var properties []byte
 	err = db.QueryRowContext(r.Context(), "SELECT neo4j_data FROM blocks WHERE id = ?", id).Scan(&properties)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -354,7 +364,7 @@ func jsonBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Sign the archived media URLs in data and return the block properties as JSON.
+	// Sign the archived media URLs in data and return JSON
 	var data map[string]any
 	if err := json.Unmarshal(properties, &data); err != nil {
 		serverError(w, err)
@@ -374,7 +384,6 @@ func jsonBlock(w http.ResponseWriter, r *http.Request) {
 }
 
 func basicAuth(next http.Handler) http.Handler {
-	// Challenge requests with missing or incorrect credentials before serving any route.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		username, password, ok := r.BasicAuth()
 		providedUsername := sha256.Sum256([]byte(username))
@@ -391,7 +400,7 @@ func basicAuth(next http.Handler) http.Handler {
 }
 
 func datePrefix(value any) string {
-	// Extract the date portion of a block's timestamp for its overlay.
+	// Extract the date portion of a timestamp
 	text, _ := value.(string)
 	if len(text) > 10 {
 		return text[:10]
@@ -400,7 +409,7 @@ func datePrefix(value any) string {
 }
 
 func serverError(w http.ResponseWriter, err error) {
-	// Log the underlying failure without exposing its details in the HTTP response.
+	// Log failure without exposing details
 	log.Print(err)
 	http.Error(w, "Internal server error", http.StatusInternalServerError)
 }

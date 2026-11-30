@@ -10,6 +10,7 @@
     <style>
         :root {
             --block-size: 250px;
+            --content-margins: 2rem;
             --checker-pattern: conic-gradient(#eee 0% 25%, #fff 25% 50%, #eee 50% 75%, #fff 75% 100%) top left / 25px 25px;
         }
 
@@ -43,7 +44,7 @@
             top: 0;
             right: 0;
             width: calc(100vw - 150px);
-            padding: 2rem;
+            padding: 2rem var(--content-margins);
         }
         .nav {
             box-sizing: border-box;
